@@ -1,0 +1,8 @@
+# Normalise line endings so a clone on Windows doesn't produce CRLF shell scripts,
+# which fail with "$'\r': command not found" under bash.
+* text=auto eol=lf
+
+*.sh text eol=lf
+Dockerfile text eol=lf
+*.png binary
+*.svg text eol=lf
