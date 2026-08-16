@@ -1,0 +1,8 @@
+.git
+**/bin
+**/obj
+web/node_modules
+web/dist
+tests
+docs
+*.md

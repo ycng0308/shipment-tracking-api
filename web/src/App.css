@@ -1,0 +1,124 @@
+.app {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: 2rem 1.5rem 4rem;
+  font-family: system-ui, sans-serif;
+  color: #1a1a1a;
+}
+
+.app h1 {
+  font-size: 1.75rem;
+  margin-bottom: 1.5rem;
+}
+
+.tracking-search label {
+  display: block;
+  font-size: 0.875rem;
+  font-weight: 600;
+  margin-bottom: 0.5rem;
+}
+
+.tracking-search__row {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.tracking-search input {
+  flex: 1;
+  padding: 0.6rem 0.75rem;
+  border: 1px solid #ccc;
+  border-radius: 6px;
+  font-size: 1rem;
+}
+
+.tracking-search button {
+  padding: 0.6rem 1.25rem;
+  border: none;
+  border-radius: 6px;
+  background: #1a56db;
+  color: white;
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.tracking-search button:disabled {
+  background: #9db5e8;
+  cursor: not-allowed;
+}
+
+.app__error {
+  margin-top: 1.5rem;
+  padding: 0.75rem 1rem;
+  border-radius: 6px;
+  background: #fdecec;
+  color: #b42318;
+}
+
+.shipment-timeline {
+  margin-top: 2rem;
+}
+
+.shipment-timeline__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+}
+
+.status-badge {
+  padding: 0.3rem 0.75rem;
+  border-radius: 999px;
+  font-size: 0.8rem;
+  font-weight: 600;
+  background: #e5e7eb;
+  color: #111827;
+  white-space: nowrap;
+}
+
+.status-badge--delivered {
+  background: #dcfce7;
+  color: #166534;
+}
+
+.status-badge--exception {
+  background: #fee2e2;
+  color: #991b1b;
+}
+
+.shipment-timeline__events {
+  list-style: none;
+  padding: 0;
+  margin-top: 1.5rem;
+  border-left: 2px solid #e5e7eb;
+}
+
+.shipment-event {
+  padding: 0 0 1.25rem 1rem;
+  margin-left: -1px;
+  border-left: 2px solid #1a56db;
+}
+
+.shipment-event--unapplied {
+  border-left-color: #d1d5db;
+  opacity: 0.7;
+}
+
+.shipment-event__type {
+  font-weight: 600;
+}
+
+.shipment-event time {
+  display: block;
+  font-size: 0.8rem;
+  color: #6b7280;
+}
+
+.shipment-event__description,
+.shipment-event__note {
+  font-size: 0.85rem;
+  margin-top: 0.25rem;
+}
+
+.shipment-event__note {
+  color: #92400e;
+}
