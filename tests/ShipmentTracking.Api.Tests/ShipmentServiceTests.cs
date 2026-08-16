@@ -145,6 +145,60 @@ public class ShipmentServiceTests
         Assert.Single(publisher.Published);
     }
 
+    // Skipped deliberately, and the reason is the point: the in-memory provider backs
+    // each table with a Dictionary, so a duplicate key surfaces as ArgumentException,
+    // while SQL Server raises error 2627 wrapped in a DbUpdateException — which is what
+    // the service catches. Widening that catch to satisfy the fake provider would mean
+    // swallowing unrelated ArgumentExceptions in production, so this is left as a
+    // written-out integration test to run against real SQL Server instead.
+    [Fact(Skip = "Needs real SQL Server; the in-memory provider throws ArgumentException, not DbUpdateException.")]
+    public async Task RecordEventAsync_WhenAnotherRequestWinsTheRaceForTheSameEventId_ReportsDuplicateRatherThanThrowing()
+    {
+        // The duplicate check passes because the row genuinely isn't there yet; the
+        // interceptor then inserts it from another context after the check but before
+        // SaveChanges, which is precisely the window the concurrency handling exists
+        // to cover. Pre-inserting the row instead would be caught by the earlier
+        // FindAsync and would never reach that code.
+        var dbName = Guid.NewGuid().ToString();
+        var interceptor = new RaceInducingSaveInterceptor();
+        var options = new DbContextOptionsBuilder<ShipmentDbContext>()
+            .UseInMemoryDatabase(dbName)
+            .AddInterceptors(interceptor)
+            .Options;
+
+        await using var db = new ShipmentDbContext(options);
+        var service = new ShipmentService(
+            db, new InMemoryShipmentStatusCache(), new RecordingShipmentEventPublisher(),
+            TimeProvider.System, NullLogger<ShipmentService>.Instance);
+
+        var eventId = Guid.NewGuid();
+        var t0 = DateTimeOffset.UtcNow;
+
+        await service.RecordEventAsync(Event("TRK9", ShipmentEventType.Picked, t0), CancellationToken.None);
+        var shipmentId = await db.Shipments.Where(s => s.TrackingNumber == "TRK9").Select(s => s.Id).FirstAsync();
+
+        interceptor.BeforeNextSave = () =>
+        {
+            using var competingContext = new ShipmentDbContext(
+                new DbContextOptionsBuilder<ShipmentDbContext>().UseInMemoryDatabase(dbName).Options);
+            competingContext.ShipmentEvents.Add(new ShipmentEvent
+            {
+                Id = eventId,
+                ShipmentId = shipmentId,
+                EventType = ShipmentEventType.InTransit,
+                OccurredAt = t0.AddHours(1),
+                Applied = true,
+            });
+            competingContext.SaveChanges();
+        };
+
+        var result = await service.RecordEventAsync(
+            Event("TRK9", ShipmentEventType.InTransit, t0.AddHours(1), eventId), CancellationToken.None);
+
+        Assert.True(result.Duplicate);
+        Assert.Equal(1, await db.ShipmentEvents.CountAsync(e => e.Id == eventId));
+    }
+
     [Fact]
     public async Task GetStatusAsync_UnknownTrackingNumber_ReturnsNull()
     {

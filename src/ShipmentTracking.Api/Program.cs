@@ -13,8 +13,19 @@ builder.Services.AddDbContext<ShipmentDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("ShipmentDb")));
 
 builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
-    ConnectionMultiplexer.Connect(builder.Configuration.GetConnectionString("Redis")
-        ?? throw new InvalidOperationException("Missing ConnectionStrings:Redis.")));
+{
+    var options = ConfigurationOptions.Parse(
+        builder.Configuration.GetConnectionString("Redis")
+        ?? throw new InvalidOperationException("Missing ConnectionStrings:Redis."));
+
+    // Without this, Connect() throws when Redis is unreachable and the cache class
+    // can never even be constructed — so the fail-open handling inside it would never
+    // get a chance to run. Instead, hand back a multiplexer that reconnects in the
+    // background while reads fall through to the database.
+    options.AbortOnConnectFail = false;
+
+    return ConnectionMultiplexer.Connect(options);
+});
 
 builder.Services.Configure<RabbitMqOptions>(builder.Configuration.GetSection(RabbitMqOptions.SectionName));
 
@@ -66,7 +77,3 @@ using (var scope = app.Services.CreateScope())
 }
 
 app.Run();
-
-// Needed so the WebApplicationFactory used by integration tests can find this
-// implicit Program class.
-public partial class Program;

@@ -23,9 +23,7 @@ public class ShipmentService(
         var existingEvent = await db.ShipmentEvents.FindAsync([request.EventId], ct);
         if (existingEvent is not null)
         {
-            var owningShipment = await db.Shipments.FirstAsync(s => s.Id == existingEvent.ShipmentId, ct);
-            return new RecordEventResponse(
-                existingEvent.Id, owningShipment.TrackingNumber, Duplicate: true, existingEvent.Applied, owningShipment.CurrentStatus);
+            return await DescribeExistingEventAsync(existingEvent, ct);
         }
 
         var shipment = await GetOrCreateShipmentAsync(request.TrackingNumber, ct);
@@ -44,7 +42,29 @@ public class ShipmentService(
         db.ShipmentEvents.Add(newEvent);
         shipment.UpdatedAt = clock.GetUtcNow();
 
-        await db.SaveChangesAsync(ct);
+        try
+        {
+            await db.SaveChangesAsync(ct);
+        }
+        catch (DbUpdateException)
+        {
+            // The check above is read-then-write, so two genuinely simultaneous requests
+            // carrying the same event id can both get past it. The primary key is what
+            // actually enforces idempotency; losing this race means the other request
+            // already recorded the event, so report it as the duplicate it is rather
+            // than surfacing a 500.
+            db.ChangeTracker.Clear();
+
+            var winner = await db.ShipmentEvents.FirstOrDefaultAsync(e => e.Id == request.EventId, ct);
+            if (winner is null)
+            {
+                throw;
+            }
+
+            logger.LogInformation(
+                "Lost the race to record event {EventId}; treating as a duplicate.", request.EventId);
+            return await DescribeExistingEventAsync(winner, ct);
+        }
 
         // Cache is invalidated, not updated in place, so the next read always goes
         // back to the database. Simpler than trying to keep a cached projection in
@@ -90,6 +110,13 @@ public class ShipmentService(
 
         await cache.SetAsync(trackingNumber, response, ct);
         return response;
+    }
+
+    private async Task<RecordEventResponse> DescribeExistingEventAsync(ShipmentEvent existing, CancellationToken ct)
+    {
+        var owningShipment = await db.Shipments.FirstAsync(s => s.Id == existing.ShipmentId, ct);
+        return new RecordEventResponse(
+            existing.Id, owningShipment.TrackingNumber, Duplicate: true, existing.Applied, owningShipment.CurrentStatus);
     }
 
     private async Task<Shipment> GetOrCreateShipmentAsync(string trackingNumber, CancellationToken ct)

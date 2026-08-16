@@ -113,8 +113,15 @@ visible rather than to pretend it doesn't exist.
   this gap; it isn't implemented here.
 - **Cache consistency relies on invalidate-on-write, not a hard guarantee.** A write
   invalidates the Redis entry rather than updating it in place, so a read immediately after
-  a write always re-fetches from SQL Server. The 5-minute TTL is a backstop for a missed
-  invalidation, not the primary consistency mechanism.
+  a write normally re-fetches from SQL Server. The specific hole: a read that starts just
+  before a write can repopulate the cache with the pre-write value *after* the invalidation
+  has already fired, leaving a stale entry readable until the 5-minute TTL expires. Closing
+  it properly needs versioned keys or a read-through lock; the TTL bounds the damage
+  instead.
+- **The cache fails open, so a Redis outage costs latency rather than availability.**
+  Reads fall through to SQL Server and the connection is configured not to abort on
+  connect failure. The cost is that a failed *invalidation* is only logged, which is the
+  same staleness window as above.
 - **New-shipment creation is retried once on a race, not locked.** Two concurrent events for
   a brand-new tracking number can both try to insert the `Shipment` row; the unique index on
   `TrackingNumber` makes the loser's insert fail, and it re-reads the winner's row instead of
@@ -123,3 +130,15 @@ visible rather than to pretend it doesn't exist.
 - **A channel per RabbitMQ publish.** `IChannel` isn't safe for concurrent use across
   requests, and a channel pool wasn't worth the complexity at this traffic level. Simple and
   correct beats fast here.
+- **The consumer dead-letters on the first failure, with no retry.** Any exception nacks
+  without requeue, so a transient downstream blip sends the message straight to the DLQ
+  rather than being retried a few times first. Deliberate for now — it keeps the failure
+  path obvious — but it's the first thing to change if this handled anything real.
+- **Migrations run at API startup.** Convenient for `docker compose up`, but two API
+  replicas starting together would race on the same migration. A real deployment runs
+  migrations as a separate step before rolling the app.
+- **The concurrent-duplicate path has no automated test.** The unit tests use EF's
+  in-memory provider, which enforces a duplicate key by throwing `ArgumentException` from a
+  `Dictionary`, whereas SQL Server raises error 2627 inside a `DbUpdateException` — the
+  thing the service actually catches. The test is written and skipped rather than passing
+  against behaviour the real database doesn't have.
