@@ -54,6 +54,19 @@ docker compose up --build
 - Web UI: http://localhost:3000
 - RabbitMQ management UI: http://localhost:15672 (guest/guest)
 
+## See it work
+
+With the stack running, this walks through all four behaviours and prints what each step
+is demonstrating:
+
+```bash
+./scripts/demo.sh
+```
+
+It covers a normal scan sequence, the same event id sent three times (only one event is
+stored), a late-arriving out-of-order scan (kept in the history, but the status doesn't
+move backwards), and an exception overriding a delivered shipment. Needs `curl` and `jq`.
+
 ## API
 
 **`POST /api/shipments/events`**
