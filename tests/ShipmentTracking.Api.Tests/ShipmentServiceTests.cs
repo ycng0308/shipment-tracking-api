@@ -1,7 +1,9 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
 using ShipmentTracking.Api.Data;
 using ShipmentTracking.Api.Dtos;
+using ShipmentTracking.Api.Messaging;
 using ShipmentTracking.Api.Models;
 using ShipmentTracking.Api.Services;
 using ShipmentTracking.Api.Tests.Fakes;
@@ -10,16 +12,15 @@ namespace ShipmentTracking.Api.Tests;
 
 public class ShipmentServiceTests
 {
-    private static ShipmentService CreateService(out ShipmentDbContext db, out RecordingShipmentEventPublisher publisher)
+    private static ShipmentService CreateService(out ShipmentDbContext db)
     {
         var options = new DbContextOptionsBuilder<ShipmentDbContext>()
             .UseInMemoryDatabase(Guid.NewGuid().ToString())
             .Options;
         db = new ShipmentDbContext(options);
-        publisher = new RecordingShipmentEventPublisher();
 
         return new ShipmentService(
-            db, new InMemoryShipmentStatusCache(), publisher, TimeProvider.System, NullLogger<ShipmentService>.Instance);
+            db, new InMemoryShipmentStatusCache(), TimeProvider.System, NullLogger<ShipmentService>.Instance);
     }
 
     private static RecordEventRequest Event(
@@ -29,7 +30,7 @@ public class ShipmentServiceTests
     [Fact]
     public async Task RecordEventAsync_FirstEventForNewShipment_IsAppliedAndSetsStatus()
     {
-        var service = CreateService(out _, out _);
+        var service = CreateService(out _);
         var now = DateTimeOffset.UtcNow;
 
         var result = await service.RecordEventAsync(Event("TRK1", ShipmentEventType.Picked, now), CancellationToken.None);
@@ -42,7 +43,7 @@ public class ShipmentServiceTests
     [Fact]
     public async Task RecordEventAsync_SameEventIdSentTwice_SecondCallIsMarkedDuplicateAndDoesNotDuplicateHistory()
     {
-        var service = CreateService(out var db, out _);
+        var service = CreateService(out var db);
         var now = DateTimeOffset.UtcNow;
         var eventId = Guid.NewGuid();
 
@@ -59,7 +60,7 @@ public class ShipmentServiceTests
     [Fact]
     public async Task RecordEventAsync_EventsArriveInOrder_StatusAdvancesThroughEachStage()
     {
-        var service = CreateService(out _, out _);
+        var service = CreateService(out _);
         var t0 = DateTimeOffset.UtcNow;
 
         await service.RecordEventAsync(Event("TRK3", ShipmentEventType.Picked, t0), CancellationToken.None);
@@ -76,7 +77,7 @@ public class ShipmentServiceTests
     [Fact]
     public async Task RecordEventAsync_LateArrivingOutOfOrderEvent_IsStoredButDoesNotMoveStatusBackwards()
     {
-        var service = CreateService(out var db, out _);
+        var service = CreateService(out var db);
         var t0 = DateTimeOffset.UtcNow;
 
         await service.RecordEventAsync(Event("TRK4", ShipmentEventType.Picked, t0), CancellationToken.None);
@@ -100,7 +101,7 @@ public class ShipmentServiceTests
     [Fact]
     public async Task RecordEventAsync_ExceptionEvent_OverridesDeliveredStatus()
     {
-        var service = CreateService(out _, out _);
+        var service = CreateService(out _);
         var t0 = DateTimeOffset.UtcNow;
 
         await service.RecordEventAsync(Event("TRK5", ShipmentEventType.Picked, t0), CancellationToken.None);
@@ -116,7 +117,7 @@ public class ShipmentServiceTests
     [Fact]
     public async Task RecordEventAsync_NormalEventAfterException_IsComparedAgainstHighestRankReachedNotException()
     {
-        var service = CreateService(out _, out _);
+        var service = CreateService(out _);
         var t0 = DateTimeOffset.UtcNow;
 
         await service.RecordEventAsync(Event("TRK6", ShipmentEventType.Picked, t0), CancellationToken.None);
@@ -133,16 +134,41 @@ public class ShipmentServiceTests
     }
 
     [Fact]
-    public async Task RecordEventAsync_PublishesOneMessagePerNonDuplicateEvent()
+    public async Task RecordEventAsync_QueuesOneOutboxMessagePerNonDuplicateEvent()
     {
-        var service = CreateService(out _, out var publisher);
+        var service = CreateService(out var db);
         var t0 = DateTimeOffset.UtcNow;
         var eventId = Guid.NewGuid();
 
         await service.RecordEventAsync(Event("TRK7", ShipmentEventType.Picked, t0, eventId), CancellationToken.None);
         await service.RecordEventAsync(Event("TRK7", ShipmentEventType.Picked, t0, eventId), CancellationToken.None);
 
-        Assert.Single(publisher.Published);
+        Assert.Equal(1, await db.OutboxMessages.CountAsync());
+    }
+
+    [Fact]
+    public async Task RecordEventAsync_WritesTheOutboxMessageInTheSameSaveAsTheEvent()
+    {
+        // The whole point of the outbox: the event and the intent to publish it are one
+        // atomic write, so there is no window where the event exists but the message
+        // was never queued.
+        var service = CreateService(out var db);
+
+        await service.RecordEventAsync(
+            Event("TRK10", ShipmentEventType.Delivered, DateTimeOffset.UtcNow), CancellationToken.None);
+
+        var storedEvent = await db.ShipmentEvents.SingleAsync();
+        var outboxRow = await db.OutboxMessages.SingleAsync();
+
+        Assert.Null(outboxRow.DispatchedAt);
+        Assert.Equal(0, outboxRow.AttemptCount);
+
+        var queued = JsonSerializer.Deserialize<ShipmentEventMessage>(
+            outboxRow.Payload, OutboxSerialization.Options);
+        Assert.NotNull(queued);
+        Assert.Equal(storedEvent.Id, queued.EventId);
+        Assert.Equal("TRK10", queued.TrackingNumber);
+        Assert.Equal(ShipmentEventType.Delivered, queued.CurrentStatus);
     }
 
     // Skipped deliberately, and the reason is the point: the in-memory provider backs
@@ -168,8 +194,7 @@ public class ShipmentServiceTests
 
         await using var db = new ShipmentDbContext(options);
         var service = new ShipmentService(
-            db, new InMemoryShipmentStatusCache(), new RecordingShipmentEventPublisher(),
-            TimeProvider.System, NullLogger<ShipmentService>.Instance);
+            db, new InMemoryShipmentStatusCache(), TimeProvider.System, NullLogger<ShipmentService>.Instance);
 
         var eventId = Guid.NewGuid();
         var t0 = DateTimeOffset.UtcNow;
@@ -202,7 +227,7 @@ public class ShipmentServiceTests
     [Fact]
     public async Task GetStatusAsync_UnknownTrackingNumber_ReturnsNull()
     {
-        var service = CreateService(out _, out _);
+        var service = CreateService(out _);
 
         var status = await service.GetStatusAsync("does-not-exist", CancellationToken.None);
 
@@ -212,7 +237,7 @@ public class ShipmentServiceTests
     [Fact]
     public async Task GetStatusAsync_AfterWrite_ReflectsNewStatusEvenThoughAnOlderReadWasCached()
     {
-        var service = CreateService(out _, out _);
+        var service = CreateService(out _);
         var t0 = DateTimeOffset.UtcNow;
 
         await service.RecordEventAsync(Event("TRK8", ShipmentEventType.Picked, t0), CancellationToken.None);

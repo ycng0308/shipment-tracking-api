@@ -13,6 +13,9 @@ exception) as discrete events. Two things make this harder than "insert a row":
   show up after a later event already moved the shipment further along. It has to be
   stored for the history, but it must not move the shipment's status backwards.
 
+![The tracking UI showing a delivered shipment whose out-of-order scan is kept in the
+history but marked as not having changed the status](docs/screenshot.png)
+
 ## Architecture
 
 ```mermaid
@@ -20,13 +23,17 @@ flowchart LR
     Browser[Browser] --> Nginx[nginx :3000]
     Nginx --> Web[React app]
     Web -- REST --> Api[.NET minimal API :8080]
-    Api --> SqlServer[(SQL Server)]
-    Api --> Redis[(Redis cache)]
-    Api -- publish --> Exchange{{shipment.events exchange}}
+    Api -- read --> Redis[(Redis cache)]
+    Api == "event + outbox row,<br/>one transaction" ==> SqlServer[(SQL Server)]
+    Relay[Outbox relay] -- poll --> SqlServer
+    Relay -- publish --> Exchange{{shipment.events exchange}}
     Exchange --> Queue[[status-projection queue]]
     Queue --> Consumer[Background consumer]
     Queue -. nack, no requeue .-> DLQ[[dead-letter queue]]
 ```
+
+The thick edge is the important one: the request path only ever writes to the database.
+Nothing is published from it, which is what removes the dual-write problem.
 
 - **API** — .NET 10 minimal API. Every write goes through
   [`ShipmentService`](src/ShipmentTracking.Api/Services/ShipmentService.cs), which owns the
@@ -41,6 +48,23 @@ flowchart LR
   messages are nacked without requeue, which routes them to a dead-letter queue instead of
   retrying forever or silently dropping them.
 - **Web** — React 19 + TypeScript, built as static assets and served by nginx.
+
+### Transactional outbox
+
+The obvious way to publish an event is to commit it to the database and then publish to
+the broker. That is a dual write across two systems with no shared transaction: crash in
+between and the event exists but nothing downstream ever hears about it. Publishing first
+is worse — the message goes out for a database write that may then fail.
+
+So the request path never talks to RabbitMQ at all. It writes the event *and* the message
+to an `OutboxMessages` table in the same `SaveChanges`, so they commit or fail together.
+[`OutboxRelay`](src/ShipmentTracking.Api/Messaging/OutboxRelay.cs) polls for undispatched
+rows, publishes them, and stamps `DispatchedAt`. A crash anywhere just leaves rows pending
+for the next pass.
+
+What this buys: no committed event can be silently lost. What it costs: delivery becomes
+at-least-once, because a crash between publishing and marking the row dispatched will
+republish it. That trade is deliberate, and the reasoning is in "Known trade-offs" below.
 
 ## Running it
 
@@ -105,12 +129,21 @@ npm run build
 Deliberate limitations, kept because the point of this project is to make the trade-off
 visible rather than to pretend it doesn't exist.
 
-- **Dual-write between the database and RabbitMQ.** The event is committed to SQL Server,
-  then published. A crash between the two leaves the event stored but never published — the
-  downstream consumer never hears about it. The alternative (publish first) can lose the
-  message entirely if the later database write fails, which is worse. A transactional
-  outbox (write to an outbox table in the same transaction, relay it separately) removes
-  this gap; it isn't implemented here.
+- **Delivery is at-least-once, not exactly-once.** The dual-write problem is solved — see
+  "Transactional outbox" above — but the remaining honest limit is that a crash between a
+  successful publish and the `SaveChanges` marking the row dispatched republishes that
+  message on the next pass. Every message carries the event id as its `MessageId` so a
+  consumer can deduplicate; this repo's consumer logs rather than deduplicating, because
+  it has no state to corrupt. Exactly-once across a broker and a database isn't achievable
+  without distributed transactions, so the design chooses duplicates over loss: a repeated
+  scan is harmless, a dropped one is invisible.
+- **The relay polls rather than being notified.** A two-second poll adds up to two seconds
+  of latency before a message is published, and the query runs even when the outbox is
+  empty. Fine at this volume; a busier system would poll less naively or have the write
+  path signal the relay directly.
+- **Dispatched rows are never cleaned up.** They stay as evidence of what was sent, which
+  means the table grows without bound. A real deployment needs a retention job; the
+  filtered index at least keeps the relay's query off the dispatched rows.
 - **Cache consistency relies on invalidate-on-write, not a hard guarantee.** A write
   invalidates the Redis entry rather than updating it in place, so a read immediately after
   a write normally re-fetches from SQL Server. The specific hole: a read that starts just

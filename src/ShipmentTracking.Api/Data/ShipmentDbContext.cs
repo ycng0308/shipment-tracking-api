@@ -9,6 +9,8 @@ public class ShipmentDbContext(DbContextOptions<ShipmentDbContext> options) : Db
 
     public DbSet<ShipmentEvent> ShipmentEvents => Set<ShipmentEvent>();
 
+    public DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
+
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         modelBuilder.Entity<Shipment>(entity =>
@@ -29,6 +31,17 @@ public class ShipmentDbContext(DbContextOptions<ShipmentDbContext> options) : Db
 
             // Query pattern is always "events for one shipment, in event order".
             entity.HasIndex(e => new { e.ShipmentId, e.OccurredAt });
+        });
+
+        modelBuilder.Entity<OutboxMessage>(entity =>
+        {
+            entity.Property(o => o.Id).ValueGeneratedOnAdd();
+
+            // The relay's only query is "undispatched, oldest first". A filtered index
+            // keeps it off the dispatched rows, which are the ones that accumulate.
+            entity.HasIndex(o => o.OccurredAt)
+                .HasFilter("[DispatchedAt] IS NULL")
+                .HasDatabaseName("IX_OutboxMessages_Pending");
         });
     }
 }

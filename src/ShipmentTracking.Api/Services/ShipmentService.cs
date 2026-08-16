@@ -1,3 +1,4 @@
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using ShipmentTracking.Api.Caching;
 using ShipmentTracking.Api.Data;
@@ -10,7 +11,6 @@ namespace ShipmentTracking.Api.Services;
 public class ShipmentService(
     ShipmentDbContext db,
     IShipmentStatusCache cache,
-    IShipmentEventPublisher publisher,
     TimeProvider clock,
     ILogger<ShipmentService> logger) : IShipmentService
 {
@@ -42,6 +42,19 @@ public class ShipmentService(
         db.ShipmentEvents.Add(newEvent);
         shipment.UpdatedAt = clock.GetUtcNow();
 
+        // The message goes into the outbox as part of this same SaveChanges, so the
+        // event and the intent to publish it commit or fail together. Nothing is sent
+        // to RabbitMQ from the request path at all — OutboxRelay does that afterwards.
+        db.OutboxMessages.Add(new OutboxMessage
+        {
+            Payload = JsonSerializer.Serialize(
+                new ShipmentEventMessage(
+                    newEvent.Id, shipment.TrackingNumber, newEvent.EventType, newEvent.OccurredAt,
+                    shipment.CurrentStatus, applied),
+                OutboxSerialization.Options),
+            OccurredAt = clock.GetUtcNow(),
+        });
+
         try
         {
             await db.SaveChangesAsync(ct);
@@ -70,15 +83,6 @@ public class ShipmentService(
         // back to the database. Simpler than trying to keep a cached projection in
         // sync with every write, at the cost of one extra cache miss per update.
         await cache.InvalidateAsync(shipment.TrackingNumber, ct);
-
-        // Publishing after the database commit means a crash between the two leaves
-        // the event stored but never published — a known gap, see README "Known
-        // trade-offs". The alternative (publish-then-commit) can lose the message
-        // entirely instead, which is worse for this project's purposes.
-        await publisher.PublishAsync(
-            new ShipmentEventMessage(
-                newEvent.Id, shipment.TrackingNumber, newEvent.EventType, newEvent.OccurredAt, shipment.CurrentStatus, applied),
-            ct);
 
         return new RecordEventResponse(newEvent.Id, shipment.TrackingNumber, Duplicate: false, applied, shipment.CurrentStatus);
     }

@@ -56,10 +56,15 @@ builder.Services.AddSingleton<IConnection>(sp =>
 
 builder.Services.AddHostedService<RabbitMqTopology>();
 builder.Services.AddHostedService<ShipmentEventConsumer>();
+builder.Services.AddHostedService<OutboxRelay>();
 
 builder.Services.AddSingleton(TimeProvider.System);
 builder.Services.AddScoped<IShipmentStatusCache, RedisShipmentStatusCache>();
-builder.Services.AddScoped<IShipmentEventPublisher, RabbitMqShipmentEventPublisher>();
+
+// Singleton because the outbox relay is a hosted service and can't depend on a scoped
+// registration. Safe here: every dependency it holds is itself a singleton, and it
+// opens a fresh channel per publish rather than keeping mutable state.
+builder.Services.AddSingleton<IShipmentEventPublisher, RabbitMqShipmentEventPublisher>();
 builder.Services.AddScoped<IShipmentService, ShipmentService>();
 
 builder.Services.AddCors(options =>
