@@ -134,9 +134,12 @@ visible rather than to pretend it doesn't exist.
   without requeue, so a transient downstream blip sends the message straight to the DLQ
   rather than being retried a few times first. Deliberate for now — it keeps the failure
   path obvious — but it's the first thing to change if this handled anything real.
-- **Migrations run at API startup.** Convenient for `docker compose up`, but two API
-  replicas starting together would race on the same migration. A real deployment runs
-  migrations as a separate step before rolling the app.
+- **Migrations run at API startup.** Convenient for `docker compose up`. This is *not* a
+  data race — EF Core takes an exclusive `sp_getapplock` on `__EFMigrationsLock`, so
+  replicas starting together serialise rather than collide (visible in the API logs). The
+  real costs are that the application's own credentials need DDL rights at runtime, and a
+  bad migration turns into a crash loop instead of a failed deploy step. A production
+  setup runs migrations as a separate step before rolling the app.
 - **The concurrent-duplicate path has no automated test.** The unit tests use EF's
   in-memory provider, which enforces a duplicate key by throwing `ArgumentException` from a
   `Dictionary`, whereas SQL Server raises error 2627 inside a `DbUpdateException` — the

@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using ShipmentTracking.Api.Dtos;
 using StackExchange.Redis;
 
@@ -11,6 +12,14 @@ public class RedisShipmentStatusCache(
     // Short TTL as a backstop, not the primary consistency mechanism — writes call
     // InvalidateAsync explicitly. The TTL only protects against a missed invalidation.
     private static readonly TimeSpan Ttl = TimeSpan.FromMinutes(5);
+
+    // Enum names rather than ordinals, matching the HTTP layer. Entries outlive the
+    // process that wrote them, so storing ordinals would mean reordering the enum
+    // silently reinterprets every cached entry still in Redis.
+    private static readonly JsonSerializerOptions SerializerOptions = new()
+    {
+        Converters = { new JsonStringEnumConverter() },
+    };
 
     private IDatabase Db => redis.GetDatabase();
 
@@ -30,7 +39,7 @@ public class RedisShipmentStatusCache(
                 return null;
             }
 
-            return JsonSerializer.Deserialize<ShipmentStatusResponse>((string)value!);
+            return JsonSerializer.Deserialize<ShipmentStatusResponse>((string)value!, SerializerOptions);
         }
         catch (RedisConnectionException ex)
         {
@@ -43,7 +52,7 @@ public class RedisShipmentStatusCache(
     {
         try
         {
-            var json = JsonSerializer.Serialize(status);
+            var json = JsonSerializer.Serialize(status, SerializerOptions);
             await Db.StringSetAsync(KeyFor(trackingNumber), json, Ttl);
         }
         catch (RedisConnectionException ex)

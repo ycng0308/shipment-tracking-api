@@ -1,3 +1,4 @@
+using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using RabbitMQ.Client;
 using ShipmentTracking.Api.Caching;
@@ -8,6 +9,13 @@ using ShipmentTracking.Api.Services;
 using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Enums cross the wire as their names ("Delivered"), not their ordinals. Without this
+// the API silently rejects the documented request shape with an empty 400, and every
+// response hands the front end a number its status labels can't look up. Names also
+// mean reordering the enum can't change what an existing payload means.
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 builder.Services.AddDbContext<ShipmentDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("ShipmentDb")));
