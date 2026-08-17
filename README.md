@@ -147,6 +147,14 @@ visible rather than to pretend it doesn't exist.
   of latency before a message is published, and the query runs even when the outbox is
   empty. Fine at this volume; a busier system would poll less naively or have the write
   path signal the relay directly.
+- **Only one relay may run at a time.** The relay claims nothing when it reads a batch —
+  no `UPDLOCK`/`READPAST`, no owner column — so two instances pointed at the same database
+  will both pick up the same pending rows and publish them twice. That is survivable
+  rather than correct, because delivery is at-least-once and every message carries the
+  event id for deduplication, but it means the API cannot simply be scaled to two replicas
+  as it stands. The fix is to claim rows on read, or to run the relay as its own
+  single-instance process rather than inside the API. Worth knowing when running the API
+  locally while the compose stack is also up — both relays see the same outbox.
 - **Dispatched rows are never cleaned up.** They stay as evidence of what was sent, which
   means the table grows without bound. A real deployment needs a retention job; the
   filtered index at least keeps the relay's query off the dispatched rows.

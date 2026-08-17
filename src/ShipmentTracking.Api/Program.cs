@@ -35,7 +35,20 @@ builder.Services.AddOpenApi(options =>
 });
 
 builder.Services.AddDbContext<ShipmentDbContext>(options =>
-    options.UseSqlServer(builder.Configuration.GetConnectionString("ShipmentDb")));
+    options.UseSqlServer(
+        builder.Configuration.GetConnectionString("ShipmentDb"),
+        // A dropped connection or a database still coming up shouldn't surface as a 500.
+        // This matters more than it looks: the outbox relay queries every couple of
+        // seconds for the life of the process, and managed databases fail over as routine
+        // maintenance, so "transient" here means "will happen", not "might".
+        //
+        // Safe to switch on only because nothing in this codebase opens an explicit
+        // transaction — EF retries a whole operation, so a BeginTransaction block would
+        // need wrapping in an execution strategy to avoid replaying half a unit of work.
+        sql => sql.EnableRetryOnFailure(
+            maxRetryCount: 5,
+            maxRetryDelay: TimeSpan.FromSeconds(10),
+            errorNumbersToAdd: null)));
 
 builder.Services.AddSingleton<IConnectionMultiplexer>(_ =>
 {
