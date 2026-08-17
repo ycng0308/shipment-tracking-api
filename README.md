@@ -94,10 +94,33 @@ move backwards), and an exception overriding a delivered shipment. Needs `curl` 
 
 ## API
 
-The OpenAPI document is generated from the endpoints themselves at
-[`/openapi/v1.json`](http://localhost:8080/openapi/v1.json) and rendered at `/swagger`, so
-it can't drift from the code the way a hand-written spec does — the `eventType` enum is
-documented as its names because that is genuinely how the API serialises it.
+### Swagger
+
+Interactive docs are at **`/swagger`**, which is the quickest way to try the endpoints
+without writing any curl:
+
+| How the API is running | Swagger |
+|---|---|
+| `docker compose up` | http://localhost:8080/swagger |
+| Locally, `http` launch profile | http://localhost:5292/swagger |
+
+Swagger is served in every environment rather than only in Development. `docker compose`
+runs Production, so the usual `IsDevelopment()` guard would hide the docs in the one setup
+this repo actually ships. There is no auth and nothing private behind it; an API with
+either would put this behind the same policy as the endpoints it documents.
+
+The document itself is generated from the endpoints by `Microsoft.AspNetCore.OpenApi` and
+served at [`/openapi/v1.json`](http://localhost:8080/openapi/v1.json); Swashbuckle is
+present only to render it, so document generation isn't done twice by two libraries.
+
+Because it is generated rather than written by hand, it can't drift from the code:
+
+- Response codes come from the `Results<Ok<T>, BadRequest<string>>` unions the handlers
+  already return, so the documented statuses cannot disagree with the real ones.
+- `eventType` is documented as `Picked`/`InTransit`/… rather than as integers, because
+  that is genuinely how the API serialises the enum.
+
+### Endpoints
 
 **`POST /api/shipments/events`**
 
@@ -139,12 +162,23 @@ API container out:
 docker compose up -d sqlserver redis rabbitmq
 ```
 
-Then run the API from the IDE or with `dotnet run`. It listens on
-http://localhost:5292 and opens Swagger. The launch profile sets
-`ASPNETCORE_ENVIRONMENT=Development`, which is what selects
-`appsettings.Development.json` and its `localhost` connection strings — without it the
-app falls back to the Docker service names (`sqlserver`, `redis`, `rabbitmq`), which
-don't resolve from the host and fail with "No such host is known".
+Then start the API on the `http` launch profile, which binds port 5292 and opens Swagger
+for you:
+
+```bash
+dotnet run --project src/ShipmentTracking.Api --launch-profile http
+```
+
+The profile sets `ASPNETCORE_ENVIRONMENT=Development`, and that is the part that matters:
+it selects `appsettings.Development.json` with its `localhost` connection strings. Without
+it the app reads `appsettings.json`, aims at the compose service names (`sqlserver`,
+`redis`, `rabbitmq`), and fails on startup with "No such host is known" — those hostnames
+only resolve inside the compose network.
+
+The console line to check is `Now listening on:`. If it reports port 5000 rather than
+5292, the launch profile wasn't applied — an IDE that had the project open before the
+profile existed will keep using its own defaults until the solution is reloaded. Swagger
+still works, just at http://localhost:5000/swagger.
 
 Don't run the API locally *and* in compose at the same time: both would run an outbox
 relay against the same database and publish every message twice (see "Known trade-offs").
