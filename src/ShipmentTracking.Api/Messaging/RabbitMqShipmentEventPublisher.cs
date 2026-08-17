@@ -18,7 +18,7 @@ public class RabbitMqShipmentEventPublisher(
         // doesn't warrant a channel pool. Simple and correct beats fast here.
         await using var channel = await connection.CreateChannelAsync(cancellationToken: ct);
 
-        var body = JsonSerializer.SerializeToUtf8Bytes(message);
+        var body = JsonSerializer.SerializeToUtf8Bytes(message, MessageSerialization.Options);
         var properties = new BasicProperties
         {
             ContentType = "application/json",

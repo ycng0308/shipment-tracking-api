@@ -164,7 +164,7 @@ public class ShipmentServiceTests
         Assert.Equal(0, outboxRow.AttemptCount);
 
         var queued = JsonSerializer.Deserialize<ShipmentEventMessage>(
-            outboxRow.Payload, OutboxSerialization.Options);
+            outboxRow.Payload, MessageSerialization.Options);
         Assert.NotNull(queued);
         Assert.Equal(storedEvent.Id, queued.EventId);
         Assert.Equal("TRK10", queued.TrackingNumber);

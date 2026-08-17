@@ -79,7 +79,7 @@ public class OutboxRelay(
         {
             try
             {
-                var message = JsonSerializer.Deserialize<ShipmentEventMessage>(row.Payload, OutboxSerialization.Options)
+                var message = JsonSerializer.Deserialize<ShipmentEventMessage>(row.Payload, MessageSerialization.Options)
                     ?? throw new InvalidOperationException($"Outbox row {row.Id} deserialised to null.");
 
                 await publisher.PublishAsync(message, ct);

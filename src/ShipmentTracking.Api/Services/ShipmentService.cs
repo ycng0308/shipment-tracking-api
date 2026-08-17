@@ -51,7 +51,7 @@ public class ShipmentService(
                 new ShipmentEventMessage(
                     newEvent.Id, shipment.TrackingNumber, newEvent.EventType, newEvent.OccurredAt,
                     shipment.CurrentStatus, applied),
-                OutboxSerialization.Options),
+                MessageSerialization.Options),
             OccurredAt = clock.GetUtcNow(),
         });
 

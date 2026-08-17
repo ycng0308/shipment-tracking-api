@@ -26,7 +26,8 @@ public class ShipmentEventConsumer(
         {
             try
             {
-                var message = JsonSerializer.Deserialize<ShipmentEventMessage>(ea.Body.Span)
+                var message = JsonSerializer.Deserialize<ShipmentEventMessage>(
+                        ea.Body.Span, MessageSerialization.Options)
                     ?? throw new InvalidOperationException("Empty shipment event message body.");
 
                 logger.LogInformation(

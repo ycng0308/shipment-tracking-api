@@ -24,7 +24,7 @@ public class OutboxRelayTests
             new ShipmentEventMessage(
                 eventId, trackingNumber, ShipmentEventType.Delivered, DateTimeOffset.UtcNow,
                 ShipmentEventType.Delivered, Applied: true),
-            OutboxSerialization.Options),
+            MessageSerialization.Options),
     };
 
     private static OutboxRelay CreateRelay(ServiceProvider provider, IShipmentEventPublisher publisher) =>

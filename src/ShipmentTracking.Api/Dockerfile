@@ -11,7 +11,9 @@ FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS runtime
 WORKDIR /app
 COPY --from=build /app .
 
-ENV ASPNETCORE_URLS=http://+:8080
+# The aspnet image already sets ASPNETCORE_HTTP_PORTS=8080. Setting ASPNETCORE_URLS as
+# well overrides it and makes the app log a warning about the conflict on every start,
+# for no gain — both name the same port.
 EXPOSE 8080
 
 ENTRYPOINT ["dotnet", "ShipmentTracking.Api.dll"]
