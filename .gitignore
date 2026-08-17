@@ -19,3 +19,6 @@ web/node_modules/.tmp/
 # Postman workspace scaffolding (contains an account-linked workspace id)
 .postman/
 postman/
+
+# Local instructions for Claude Code — not part of the project
+CLAUDE.md
