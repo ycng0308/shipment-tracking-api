@@ -15,3 +15,7 @@ web/node_modules/.tmp/
 
 # Misc
 *.log
+
+# Postman workspace scaffolding (contains an account-linked workspace id)
+.postman/
+postman/

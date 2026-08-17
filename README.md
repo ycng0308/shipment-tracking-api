@@ -75,6 +75,7 @@ docker compose up --build
 ```
 
 - API: http://localhost:8080
+- **Swagger UI: http://localhost:8080/swagger** — try the endpoints without writing curl
 - Web UI: http://localhost:3000
 - RabbitMQ management UI: http://localhost:15672 (guest/guest)
 
@@ -92,6 +93,11 @@ stored), a late-arriving out-of-order scan (kept in the history, but the status 
 move backwards), and an exception overriding a delivered shipment. Needs `curl` and `jq`.
 
 ## API
+
+The OpenAPI document is generated from the endpoints themselves at
+[`/openapi/v1.json`](http://localhost:8080/openapi/v1.json) and rendered at `/swagger`, so
+it can't drift from the code the way a hand-written spec does — the `eventType` enum is
+documented as its names because that is genuinely how the API serialises it.
 
 **`POST /api/shipments/events`**
 

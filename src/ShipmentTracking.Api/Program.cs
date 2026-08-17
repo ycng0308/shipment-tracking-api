@@ -17,6 +17,23 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.ConfigureHttpJsonOptions(options =>
     options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
+builder.Services.AddOpenApi(options =>
+{
+    options.AddDocumentTransformer((document, _, _) =>
+    {
+        document.Info = new()
+        {
+            Title = "Shipment Tracking API",
+            Version = "v1",
+            Description =
+                "Records carrier scan events and exposes the resulting status. Scans are "
+                + "idempotent on eventId, and an event that arrives out of order is kept in "
+                + "the history without moving the status backwards.",
+        };
+        return Task.CompletedTask;
+    });
+});
+
 builder.Services.AddDbContext<ShipmentDbContext>(options =>
     options.UseSqlServer(builder.Configuration.GetConnectionString("ShipmentDb")));
 
@@ -80,7 +97,22 @@ var app = builder.Build();
 
 app.UseCors("WebFrontend");
 
-app.MapGet("/health", () => Results.Ok(new { status = "healthy" }));
+// Served in every environment on purpose. `docker compose up` runs Production, so
+// gating this on IsDevelopment() would hide the API docs in the one setup anyone
+// cloning this repo actually runs. There is no auth and no private data to leak; a
+// service with either would gate this behind the same policy as the endpoints.
+app.MapOpenApi();
+app.UseSwaggerUI(options =>
+{
+    options.SwaggerEndpoint("/openapi/v1.json", "Shipment Tracking API v1");
+    options.RoutePrefix = "swagger";
+    options.DocumentTitle = "Shipment Tracking API";
+});
+
+app.MapGet("/health", () => Results.Ok(new { status = "healthy" }))
+    .WithSummary("Liveness probe")
+    .WithDescription("Returns 200 while the process is serving. Does not check SQL Server, Redis or RabbitMQ.")
+    .WithTags("Diagnostics");
 app.MapShipmentEndpoints();
 
 using (var scope = app.Services.CreateScope())
