@@ -130,6 +130,25 @@ npm test
 npm run build
 ```
 
+### Running the API outside Docker
+
+The backing services still have to come from somewhere, so start them first and leave the
+API container out:
+
+```bash
+docker compose up -d sqlserver redis rabbitmq
+```
+
+Then run the API from the IDE or with `dotnet run`. It listens on
+http://localhost:5292 and opens Swagger. The launch profile sets
+`ASPNETCORE_ENVIRONMENT=Development`, which is what selects
+`appsettings.Development.json` and its `localhost` connection strings — without it the
+app falls back to the Docker service names (`sqlserver`, `redis`, `rabbitmq`), which
+don't resolve from the host and fail with "No such host is known".
+
+Don't run the API locally *and* in compose at the same time: both would run an outbox
+relay against the same database and publish every message twice (see "Known trade-offs").
+
 ## Known trade-offs
 
 Deliberate limitations, kept because the point of this project is to make the trade-off
